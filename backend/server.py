@@ -54,7 +54,8 @@ from models import (
 )
 from auth import (
     get_password_hash, verify_password, create_access_token,
-    get_current_user, get_current_admin_user, get_current_staff_user
+    get_current_user, get_current_admin_user, get_current_staff_user,
+    check_rate_limit, clear_rate_limit
 )
 from xtreamui_service import get_xtream_service, XtreamUIService, xtream_api_call
 from panel_expiry import parse_expiry as parse_panel_expiry, is_unlimited as is_unlimited_expiry, row_expiry as panel_row_expiry
@@ -1316,7 +1317,10 @@ async def health_check():
 # ===== AUTH ROUTES =====
 
 @app.post("/api/auth/register")
-async def register(user_data: UserCreate):
+async def register(user_data: UserCreate, request: Request):
+    # SECURITY: Rate limiting on registration
+    client_ip = request.headers.get("cf-connecting-ip") or request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for", "").split(",")[0].strip() or request.client.host
+    check_rate_limit(client_ip)
     """Register new user with email verification"""
     # Verify reCAPTCHA if enabled
     settings = await get_settings()
@@ -1574,6 +1578,9 @@ async def _find_valid_reset_token(token: str) -> Optional[dict]:
 
 @app.post("/api/auth/forgot-password")
 async def forgot_password(data: ForgotPasswordRequest, request: Request):
+    # SECURITY: Rate limiting on password reset
+    client_ip = request.headers.get("cf-connecting-ip") or request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for", "").split(",")[0].strip() or request.client.host
+    check_rate_limit(client_ip)
     """Email a single-use reset link. Response is identical whether or not the account exists."""
     generic = {"message": "If an account exists for that email, a password reset link has been sent. Please check your inbox (and spam folder)."}
 
@@ -1650,7 +1657,10 @@ async def validate_reset_token(token: str):
 
 
 @app.post("/api/auth/reset-password")
-async def reset_password(data: ResetPasswordRequest):
+async def reset_password(data: ResetPasswordRequest, request: Request):
+    # SECURITY: Rate limiting on password reset
+    client_ip = request.headers.get("cf-connecting-ip") or request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for", "").split(",")[0].strip() or request.client.host
+    check_rate_limit(client_ip)
     """Consume a reset token and set the new password."""
     if len(data.new_password) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
@@ -1676,8 +1686,12 @@ async def reset_password(data: ResetPasswordRequest):
 
 
 @app.post("/api/auth/login")
-async def login(credentials: UserLogin):
+async def login(credentials: UserLogin, request: Request):
     """Login user - requires email verification and optional reCAPTCHA"""
+    # SECURITY: Rate limiting on login attempts
+    client_ip = request.headers.get("cf-connecting-ip") or request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for", "").split(",")[0].strip() or request.client.host
+    check_rate_limit(client_ip)
+
     # Step 1: Verify reCAPTCHA if enabled
     settings = await get_settings()
     recaptcha_settings = settings.get("recaptcha", {})
@@ -1767,6 +1781,9 @@ async def login(credentials: UserLogin):
         "role": user.get("role", "user")
     })
     
+    # SECURITY: Clear rate limit on successful login
+    clear_rate_limit(client_ip)
+
     return {
         "access_token": access_token,
         "token_type": "bearer",
@@ -1791,6 +1808,18 @@ async def link_email_to_account(data: dict, current_user: dict = Depends(get_cur
     email = data.get("email", "").strip().lower()
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="Valid email address required")
+
+    # SECURITY: Require current password for email changes (prevents account takeover)
+    current_password = data.get("current_password", "")
+    user = await users_collection.find_one({"_id": str_to_objectid(current_user["sub"])})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    # If user has a password set, verify it
+    if user.get("password") and user["password"] != "panel_import":
+        if not current_password:
+            raise HTTPException(status_code=400, detail="Current password is required to change email")
+        if not verify_password(current_password, user["password"]):
+            raise HTTPException(status_code=403, detail="Incorrect password")
 
     # Check email not already used
     existing = await users_collection.find_one({"email": email})
@@ -2336,6 +2365,13 @@ async def check_stripe_payment_status(session_id: str, background_tasks: Backgro
     if not stripe:
         raise HTTPException(status_code=500, detail="Stripe not configured")
     
+    # SECURITY: Verify the requesting user owns this payment session (prevents cross-account disclosure)
+    tx_ownership = await db.payment_transactions.find_one({"session_id": session_id})
+    if tx_ownership:
+        ownership_order = await orders_collection.find_one({"_id": str_to_objectid(tx_ownership.get("order_id", ""))})
+        if ownership_order and ownership_order.get("user_id") != current_user["sub"]:
+            raise HTTPException(status_code=404, detail="Payment not found")
+
     # Get payment status from Stripe
     result = await stripe.get_payment_status(session_id)
     
@@ -2388,19 +2424,22 @@ async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
         stripe_settings = settings.get("stripe", {})
         webhook_secret = stripe_settings.get("webhook_secret", "")
         
-        # Verify webhook signature if secret is configured
+        # SECURITY: Always verify webhook signature — reject if secret not configured
         import json
-        if webhook_secret and signature:
-            try:
-                import stripe
-                stripe.api_key = stripe_settings.get("live_secret_key") or stripe_settings.get("test_secret_key") or ""
-                event = stripe.Webhook.construct_event(body, signature, webhook_secret)
-                logger.info(f"Stripe webhook verified: {event['type']}")
-            except stripe.error.SignatureVerificationError:
-                logger.error("Stripe webhook signature verification failed")
-                raise HTTPException(status_code=400, detail="Invalid signature")
-        else:
-            event = json.loads(body)
+        if not webhook_secret:
+            logger.error("Stripe webhook rejected: webhook_secret not configured. Configure it in Stripe settings.")
+            raise HTTPException(status_code=403, detail="Webhook secret not configured")
+        if not signature:
+            logger.error("Stripe webhook rejected: missing Stripe-Signature header")
+            raise HTTPException(status_code=400, detail="Missing signature")
+        try:
+            import stripe
+            stripe.api_key = stripe_settings.get("live_secret_key") or stripe_settings.get("test_secret_key") or ""
+            event = stripe.Webhook.construct_event(body, signature, webhook_secret)
+            logger.info(f"Stripe webhook verified: {event['type']}")
+        except stripe.error.SignatureVerificationError:
+            logger.error("Stripe webhook signature verification failed")
+            raise HTTPException(status_code=400, detail="Invalid signature")
         
         event_type = event.get("type", "") if isinstance(event, dict) else event["type"]
         logger.info(f"Stripe webhook received: {event_type}")
@@ -3728,17 +3767,33 @@ async def create_order(order_data: OrderCreate, background_tasks: BackgroundTask
             physical_entries.append({"item": pitem, "quantity": qty})
             continue
         product = await products_collection.find_one({"_id": str_to_objectid(item.product_id)})
-        if product:
-            product_prices = product.get("prices", {})
-            actual_price = 0
-            if product_prices:
-                # Get the first available price
+        if not product or not product.get("active", True):
+            raise HTTPException(status_code=400, detail=f"Product '{item.product_name}' is not available")
+        product_prices = product.get("prices", {})
+        actual_price = 0
+        if product_prices:
+            # SECURITY: Use server-side pricing ONLY — match by term_months if available
+            term_key = str(item.term_months) if item.term_months else None
+            if term_key and term_key in product_prices:
+                actual_price = float(product_prices[term_key])
+            else:
+                # Fallback to first available price
                 first_price = list(product_prices.values())[0] if product_prices else 0
                 actual_price = float(first_price)
-            if item.price <= 0 and actual_price > 0:
-                item.price = actual_price
-                logger.warning(f"Order item {item.product_name} had price $0, corrected to ${actual_price}")
-            actual_total += item.price
+        # For trial products ($0), allow zero price
+        if product.get("is_trial"):
+            actual_price = 0.0
+        # SECURITY: Always override client-supplied price with server-side price
+        if item.price != actual_price:
+            logger.warning(f"SECURITY: Order item '{item.product_name}' client price ${item.price} overridden to server price ${actual_price}")
+        item.price = actual_price
+        item.product_name = product.get("name", item.product_name)  # Also enforce server-side name
+        # SECURITY: Enforce account_type from product catalog — prevent mass assignment of reseller tier
+        server_account_type = product.get("account_type", "subscriber")
+        if item.account_type and str(item.account_type) != str(server_account_type):
+            logger.warning(f"SECURITY: Order item '{item.product_name}' client account_type '{item.account_type}' overridden to server '{server_account_type}'")
+        item.account_type = server_account_type
+        actual_total += item.price
     
     # Shipping (required when the cart has physical items) — price is recomputed server-side
     shipping_cost = 0.0
@@ -3754,7 +3809,8 @@ async def create_order(order_data: OrderCreate, background_tasks: BackgroundTask
             raise HTTPException(status_code=400, detail="Selected shipping method is not available for this address. Please re-select shipping.")
         shipping_cost = float(shipping_method["price"])
     
-    subtotal = actual_total if actual_total > 0 else order_data.total
+    # SECURITY: Always use server-computed total — never fall back to client-supplied total
+    subtotal = actual_total
     discount_amount = 0.0
     credits_used = 0.0
     
@@ -8634,8 +8690,8 @@ async def get_ghostpanel_packages(panel_index: int = 0, current_user: dict = Dep
     settings = await get_settings()
     panel, service = _get_ghostpanel(settings, panel_index)
     try:
-        packages = await service.list_packages()
-        trial_packages = await service.list_packages(trial=True)
+        packages = await service.list_packages(pkg_type="official")
+        trial_packages = await service.list_packages(pkg_type="trial")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch packages: {e}")
     return {

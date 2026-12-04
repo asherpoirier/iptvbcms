@@ -113,13 +113,20 @@ class GhostPanelService:
 
     # ---- Packages ----
 
-    async def list_packages(self, trial: bool = False) -> List[dict]:
-        """Get all available packages."""
-        params = {}
-        if trial:
-            params["trial"] = 1
+    async def list_packages(self, pkg_type: str = "official") -> List[dict]:
+        """Get available packages.
+        pkg_type: 'all', 'official', or 'trial'
+        Each package includes bouquet_ids (array of IDs) and bouquets (array of {id, name}).
+        """
+        params = {"type": pkg_type}
         result = await self._get("list_packages", **params)
-        return result.get("data", {}).get("packages", [])
+        data = result.get("data", {})
+        packages = data.get("packages", [])
+        # Also include custom_packages if present
+        custom = data.get("custom_packages", [])
+        if custom:
+            packages = packages + custom
+        return packages
 
     # ---- Bouquets ----
 
@@ -170,10 +177,10 @@ class GhostPanelService:
         return result.get("data", {})
 
     async def create_user(self, package_id: int, username: str = None, password: str = None,
-                          bouquets: list = None, allowed_outputs: list = None) -> dict:
+                          bouquets: list = None) -> dict:
         """Create a new IPTV user.
-        allowed_outputs: list of output IDs to enable (1=HLS, 2=MPEGTS, 3=RTMP).
-                         Defaults to [1,2,3] (all enabled) if not specified.
+        Access outputs (HLS, MPEGTS, RTMP) are auto-configured from package settings on the panel.
+        bouquets: list of bouquet IDs (overrides package defaults). Accepts list of ints.
         """
         import json
         params = {"package_id": package_id}
@@ -182,14 +189,8 @@ class GhostPanelService:
         if password:
             params["password"] = password
         if bouquets:
+            # API accepts comma-separated IDs or JSON array
             params["bouquets"] = json.dumps(bouquets)
-        # Send access outputs — default to all enabled (HLS, MPEGTS, RTMP)
-        outputs = allowed_outputs if allowed_outputs is not None else [1, 2, 3]
-        params["allowed_outputs"] = json.dumps(outputs)
-        # Also send individual flags for maximum compatibility with XtreamUI-based panels
-        params["is_e2"] = 1       # Enable Enigma2/MPEGTS output
-        params["is_mag"] = 1      # Enable MAG/MPEGTS output
-        params["is_restreamer"] = 1  # Enable restreamer/HLS output
         result = await self._post("create_user", **params)
         return result.get("data", {})
 

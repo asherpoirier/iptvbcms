@@ -863,7 +863,7 @@ async def create_launcher_checkout(request: Request, key: dict = Depends(_verify
     if renewal_service_id:
         order_item["renewal_service_id"] = renewal_service_id
     
-    # Create order
+    # Create order with SECURITY pay_token (prevents IDOR on pay-info)
     order_dict = {
         "user_id": customer_id,
         "items": [order_item],
@@ -873,6 +873,7 @@ async def create_launcher_checkout(request: Request, key: dict = Depends(_verify
         "launcher_device_id": device_id,
         "launcher_gateway": gateway,
         "launcher_mode": mode,
+        "launcher_pay_token": secrets.token_urlsafe(32),
         "created_at": datetime.utcnow()
     }
     if renewal_service_id:
@@ -896,10 +897,12 @@ async def create_launcher_checkout(request: Request, key: dict = Depends(_verify
     site_url = os.getenv("SITE_URL", os.getenv("BACKEND_PUBLIC_URL", ""))
     checkout_url = f"{site_url}/launcher/pay/{order_id}"
     
+    pay_token = order_dict["launcher_pay_token"]
     resp = {
         "order_id": order_id,
-        "checkout_url": checkout_url,
-        "qr_payload": checkout_url,
+        "checkout_url": f"{checkout_url}?token={pay_token}",
+        "qr_payload": f"{checkout_url}?token={pay_token}",
+        "pay_token": pay_token,
         "amount": price,
         "currency": currency,
         "gateway": gateway,
@@ -1051,11 +1054,18 @@ async def get_launcher_config(key: dict = Depends(_verify_launcher_key)):
 # ──────────────────────────────────────────────
 
 @router.get("/pay-info/{order_id}")
-async def get_launcher_pay_info(order_id: str):
-    """Public endpoint for the launcher checkout page to fetch order details."""
+async def get_launcher_pay_info(order_id: str, token: str = None):
+    """Launcher checkout page — fetch order details.
+    SECURITY: Requires either a valid pay_token (issued at order creation) or the order must have
+    a launcher_pay_token matching the supplied token. This prevents IDOR enumeration.
+    """
     order = await db.orders.find_one({"_id": ObjectId(order_id)})
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    # SECURITY: Verify pay_token to prevent unauthenticated IDOR
+    expected_token = order.get("launcher_pay_token", "")
+    if not expected_token or not token or token != expected_token:
+        raise HTTPException(status_code=403, detail="Invalid or missing pay token")
     
     result = {
         "order_id": order_id,
@@ -1092,6 +1102,12 @@ async def initiate_launcher_payment(order_id: str, request: Request):
     order = await db.orders.find_one({"_id": ObjectId(order_id)})
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    # SECURITY: Verify pay_token to prevent unauthorized payment initiation
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    expected_token = order.get("launcher_pay_token", "")
+    pay_token = body.get("pay_token") or request.query_params.get("token", "")
+    if not expected_token or not pay_token or pay_token != expected_token:
+        raise HTTPException(status_code=403, detail="Invalid or missing pay token")
     if order.get("status") == "paid":
         return {"status": "already_paid", "message": "Order already paid"}
     
