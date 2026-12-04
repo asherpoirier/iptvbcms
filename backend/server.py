@@ -1810,12 +1810,17 @@ async def link_email_to_account(data: dict, current_user: dict = Depends(get_cur
         raise HTTPException(status_code=400, detail="Valid email address required")
 
     # SECURITY: Require current password for email changes (prevents account takeover)
+    # EXCEPTION: Panel-synced users linking their email for the first time (@panel.local) are exempt
     current_password = data.get("current_password", "")
     user = await users_collection.find_one({"_id": str_to_objectid(current_user["sub"])})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    # If user has a password set, verify it
-    if user.get("password") and user["password"] != "panel_import":
+    is_first_email_link = (
+        user.get("created_via") == "panel_sync"
+        and user.get("email", "").endswith("@panel.local")
+    )
+    # If user already has a real email linked, require password to change it
+    if not is_first_email_link and user.get("password") and user["password"] != "panel_import":
         if not current_password:
             raise HTTPException(status_code=400, detail="Current password is required to change email")
         if not verify_password(current_password, user["password"]):
