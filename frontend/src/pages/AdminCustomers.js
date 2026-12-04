@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { adminAPI } from '../api/api';
-import { ArrowLeft, Users, Eye, Edit, Trash2, X, Mail, Calendar, ShoppingBag, Server as ServiceIcon, Search, ChevronLeft, ChevronRight, Plus, RefreshCw, CheckCircle } from 'lucide-react';
+import { ArrowLeft, Users, Eye, Edit, Trash2, X, Mail, Calendar, ShoppingBag, Server as ServiceIcon, Search, ChevronLeft, ChevronRight, Plus, RefreshCw, CheckCircle, ChevronDown, ChevronUp, Filter, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function AdminCustomers() {
@@ -14,7 +14,12 @@ export default function AdminCustomers() {
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  
+
+  // Filter & sort state
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [accountFilter, setAccountFilter] = useState('all');
+  const [sortBy, setSortBy] = useState('newest');
+
   const { data: customers, isLoading } = useQuery({
     queryKey: ['admin-customers'],
     queryFn: async () => {
@@ -23,11 +28,71 @@ export default function AdminCustomers() {
     },
   });
 
-  // Filter customers based on search term
-  const filteredCustomers = customers?.filter(customer => 
-    customer.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    customer.email.toLowerCase().includes(searchTerm.toLowerCase())
-  ) || [];
+  // Count active filters
+  const activeFilterCount = (statusFilter !== 'all' ? 1 : 0) + (accountFilter !== 'all' ? 1 : 0) + (sortBy !== 'newest' ? 1 : 0);
+
+  const clearFilters = () => {
+    setStatusFilter('all');
+    setAccountFilter('all');
+    setSortBy('newest');
+  };
+
+  // Filter customers based on search term and filters
+  const filteredCustomers = React.useMemo(() => {
+    let result = customers || [];
+
+    // Search filter
+    if (searchTerm) {
+      const term = searchTerm.toLowerCase();
+      result = result.filter(customer =>
+        customer.name.toLowerCase().includes(term) ||
+        customer.email.toLowerCase().includes(term)
+      );
+    }
+
+    // Status filter
+    if (statusFilter === 'has_active') {
+      result = result.filter(c => (c.services_count || 0) > 0);
+    } else if (statusFilter === 'has_suspended') {
+      result = result.filter(c => (c.services_count || 0) > 0);
+    } else if (statusFilter === 'has_expired') {
+      result = result.filter(c => (c.services_count || 0) > 0);
+    } else if (statusFilter === 'no_services') {
+      result = result.filter(c => (c.services_count || 0) === 0);
+    }
+
+    // Account filter
+    if (accountFilter === 'email_linked') {
+      result = result.filter(c => !c.email.endsWith('@panel.local') && c.email_verified === true);
+    } else if (accountFilter === 'email_not_linked') {
+      result = result.filter(c => c.email.endsWith('@panel.local'));
+    } else if (accountFilter === 'panel_synced') {
+      result = result.filter(c => c.created_via === 'panel_sync');
+    } else if (accountFilter === 'registered') {
+      result = result.filter(c => c.created_via === 'registration');
+    }
+
+    // Sort
+    result = [...result].sort((a, b) => {
+      switch (sortBy) {
+        case 'oldest':
+          return new Date(a.created_at) - new Date(b.created_at);
+        case 'name_az':
+          return a.name.localeCompare(b.name);
+        case 'name_za':
+          return b.name.localeCompare(a.name);
+        case 'most_services':
+          return (b.services_count || 0) - (a.services_count || 0);
+        case 'most_orders':
+          return (b.orders_count || 0) - (a.orders_count || 0);
+        case 'newest':
+        default:
+          return new Date(b.created_at) - new Date(a.created_at);
+      }
+    });
+
+    return result;
+  }, [customers, searchTerm, statusFilter, accountFilter, sortBy]);
 
   // Pagination calculations
   const totalCustomers = filteredCustomers.length;
@@ -39,7 +104,7 @@ export default function AdminCustomers() {
   // Reset to page 1 when filters change
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, pageSize]);
+  }, [searchTerm, pageSize, statusFilter, accountFilter, sortBy]);
 
   const handleViewDetails = (customer) => {
     setSelectedCustomer(customer);
@@ -98,7 +163,7 @@ export default function AdminCustomers() {
         </div>
 
         {/* Search Bar */}
-        <div className="mb-6">
+        <div className="mb-4">
           <div className="relative max-w-md">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
             <input
@@ -109,6 +174,76 @@ export default function AdminCustomers() {
               className="w-full pl-10 pr-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500"
               data-testid="customer-search-input"
             />
+          </div>
+        </div>
+
+        {/* Filter Bar */}
+        <div className="mb-6 bg-white dark:bg-gray-900 rounded-lg shadow px-4 py-3" data-testid="filter-bar">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 text-sm font-medium text-gray-600 dark:text-gray-400">
+              <SlidersHorizontal className="w-4 h-4" />
+              Filters
+              {activeFilterCount > 0 && (
+                <span className="inline-flex items-center justify-center w-5 h-5 text-xs font-bold text-white bg-blue-600 rounded-full" data-testid="active-filter-count">
+                  {activeFilterCount}
+                </span>
+              )}
+            </div>
+
+            {/* Status Filter */}
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500"
+              data-testid="status-filter"
+            >
+              <option value="all">All Statuses</option>
+              <option value="has_active">Has Active Services</option>
+              <option value="has_suspended">Has Suspended Services</option>
+              <option value="has_expired">Has Expired Services</option>
+              <option value="no_services">No Services</option>
+            </select>
+
+            {/* Account Filter */}
+            <select
+              value={accountFilter}
+              onChange={(e) => setAccountFilter(e.target.value)}
+              className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500"
+              data-testid="account-filter"
+            >
+              <option value="all">All Accounts</option>
+              <option value="email_linked">Email Linked</option>
+              <option value="email_not_linked">Email Not Linked</option>
+              <option value="panel_synced">Panel Synced</option>
+              <option value="registered">Registered</option>
+            </select>
+
+            {/* Sort By */}
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500"
+              data-testid="sort-by"
+            >
+              <option value="newest">Newest First</option>
+              <option value="oldest">Oldest First</option>
+              <option value="name_az">Name A-Z</option>
+              <option value="name_za">Name Z-A</option>
+              <option value="most_services">Most Services</option>
+              <option value="most_orders">Most Orders</option>
+            </select>
+
+            {/* Clear Filters */}
+            {activeFilterCount > 0 && (
+              <button
+                onClick={clearFilters}
+                className="flex items-center gap-1 px-3 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition"
+                data-testid="clear-filters-btn"
+              >
+                <X className="w-4 h-4" />
+                Clear Filters
+              </button>
+            )}
           </div>
         </div>
 
@@ -328,6 +463,7 @@ export default function AdminCustomers() {
 // Customer Details Modal Component
 function CustomerDetailsModal({ customer, onClose }) {
   const [showManualServiceModal, setShowManualServiceModal] = useState(false);
+  const [expandedOrders, setExpandedOrders] = useState({});
   const queryClient = useQueryClient();
   
   const { data, isLoading } = useQuery({
@@ -346,6 +482,73 @@ function CustomerDetailsModal({ customer, onClose }) {
     },
     onError: (err) => toast.error(err.response?.data?.detail || 'Failed to fetch GhostAPK pin'),
   });
+
+  const toggleOrder = (orderId) => {
+    setExpandedOrders(prev => ({ ...prev, [orderId]: !prev[orderId] }));
+  };
+
+  // Build order-to-services mapping
+  const orderServicesMap = React.useMemo(() => {
+    if (!data) return { orderMap: {}, orphanServices: [] };
+    const orderMap = {};
+    const linkedServiceIds = new Set();
+
+    (data.orders || []).forEach(order => {
+      const linkedServices = (data.services || []).filter(s => s.order_id === order.id);
+      orderMap[order.id] = linkedServices;
+      linkedServices.forEach(s => linkedServiceIds.add(s.id));
+    });
+
+    const orphanServices = (data.services || []).filter(s => !linkedServiceIds.has(s.id));
+    return { orderMap, orphanServices };
+  }, [data]);
+
+  const renderServiceCard = (service) => (
+    <div key={service.id} className="bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg p-3 ml-4">
+      <div className="flex justify-between items-start">
+        <div className="space-y-1">
+          <p className="font-semibold text-gray-900 dark:text-white text-sm">{service.product_name}</p>
+          <p className="text-xs text-gray-600 dark:text-gray-300">
+            Username: <span className="font-mono bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded">{service.xtream_username}</span>
+          </p>
+          <p className="text-xs text-gray-600 dark:text-gray-300">
+            Password: <span className="font-mono bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded">{service.xtream_password}</span>
+          </p>
+          {service.expiry_date && (
+            <p className="text-xs text-gray-600 dark:text-gray-300">
+              Expires: {new Date(service.expiry_date).toLocaleDateString()}
+            </p>
+          )}
+          {service.panel_type === 'xtream' && service.account_type !== 'reseller' && (
+            <p className="text-xs text-gray-600 dark:text-gray-300 flex items-center gap-2" data-testid={`admin-ghostapk-row-${service.id}`}>
+              GhostAPK Pin:{' '}
+              {service.ghostapk_code ? (
+                <span className="font-mono font-semibold tracking-[0.2em] text-violet-700 dark:text-violet-300">{service.ghostapk_code}</span>
+              ) : (
+                <span className="text-gray-400 italic">none</span>
+              )}
+              <button
+                onClick={() => refreshGhostApk.mutate(service.id)}
+                disabled={refreshGhostApk.isPending}
+                title="Fetch GhostAPK pin from panel"
+                className="text-gray-400 hover:text-violet-600 disabled:opacity-50"
+                data-testid={`admin-ghostapk-refresh-${service.id}`}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshGhostApk.isPending && refreshGhostApk.variables === service.id ? 'animate-spin' : ''}`} />
+              </button>
+            </p>
+          )}
+        </div>
+        <span className={`px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${
+          service.status === 'active' ? 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200' :
+          service.status === 'suspended' ? 'bg-yellow-100 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-200' :
+          'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200'
+        }`}>
+          {service.status}
+        </span>
+      </div>
+    </div>
+  );
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -408,12 +611,12 @@ function CustomerDetailsModal({ customer, onClose }) {
               </div>
             </div>
 
-            {/* Services */}
+            {/* Orders & Services - Combined Section */}
             <div>
               <div className="flex justify-between items-center mb-4">
                 <h3 className="text-lg font-semibold flex items-center gap-2 text-gray-900 dark:text-white">
-                  <ServiceIcon className="w-5 h-5" />
-                  Services ({data?.services.length || 0})
+                  <ShoppingBag className="w-5 h-5" />
+                  Orders & Services ({data?.orders?.length || 0} orders, {data?.services?.length || 0} services)
                 </h3>
                 <button
                   onClick={() => setShowManualServiceModal(true)}
@@ -423,83 +626,86 @@ function CustomerDetailsModal({ customer, onClose }) {
                   Add Service
                 </button>
               </div>
-              {data?.services.length > 0 ? (
-                <div className="space-y-2">
-                  {data.services.map((service) => (
-                    <div key={service.id} className="bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg p-4">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <p className="font-semibold text-gray-900 dark:text-white">{service.product_name}</p>
-                          <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">
-                            Username: <span className="font-mono">{service.xtream_username}</span>
-                          </p>
-                          <p className="text-sm text-gray-600 dark:text-gray-300">
-                            Password: <span className="font-mono">{service.xtream_password}</span>
-                          </p>
-                          {service.panel_type === 'xtream' && service.account_type !== 'reseller' && (
-                            <p className="text-sm text-gray-600 dark:text-gray-300 flex items-center gap-2 mt-1" data-testid={`admin-ghostapk-row-${service.id}`}>
-                              GhostAPK Pin:{' '}
-                              {service.ghostapk_code ? (
-                                <span className="font-mono font-semibold tracking-[0.2em] text-violet-700 dark:text-violet-300">{service.ghostapk_code}</span>
-                              ) : (
-                                <span className="text-gray-400 italic">none</span>
-                              )}
-                              <button
-                                onClick={() => refreshGhostApk.mutate(service.id)}
-                                disabled={refreshGhostApk.isPending}
-                                title="Fetch GhostAPK pin from panel"
-                                className="text-gray-400 hover:text-violet-600 disabled:opacity-50"
-                                data-testid={`admin-ghostapk-refresh-${service.id}`}
-                              >
-                                <RefreshCw className={`w-3.5 h-3.5 ${refreshGhostApk.isPending && refreshGhostApk.variables === service.id ? 'animate-spin' : ''}`} />
-                              </button>
-                            </p>
-                          )}
-                        </div>
-                        <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                          service.status === 'active' ? 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200' :
-                          service.status === 'suspended' ? 'bg-yellow-100 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-200' :
-                          'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200'
-                        }`}>
-                          {service.status}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-gray-500 dark:text-gray-400 text-sm">No services</p>
-              )}
-            </div>
 
-            {/* Orders */}
-            <div>
-              <h3 className="text-lg font-semibold mb-4 flex items-center gap-2 text-gray-900 dark:text-white">
-                <ShoppingBag className="w-5 h-5" />
-                Orders ({data?.orders.length || 0})
-              </h3>
-              {data?.orders.length > 0 ? (
-                <div className="space-y-2">
-                  {data.orders.map((order) => (
-                    <div key={order.id} className="bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg p-4 flex justify-between items-center">
-                      <div>
-                        <p className="font-semibold text-gray-900 dark:text-white">Order #{order.id.slice(-8)}</p>
-                        <p className="text-sm text-gray-600 dark:text-gray-400">
-                          {new Date(order.created_at).toLocaleDateString()} - ${order.total}
-                        </p>
+              {/* Orders with linked services */}
+              {data?.orders?.length > 0 ? (
+                <div className="space-y-3">
+                  {data.orders.map((order) => {
+                    const linkedServices = orderServicesMap.orderMap[order.id] || [];
+                    const isExpanded = expandedOrders[order.id] !== false; // default expanded
+
+                    return (
+                      <div key={order.id} className="bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg overflow-hidden">
+                        {/* Order Header */}
+                        <button
+                          onClick={() => toggleOrder(order.id)}
+                          className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-600 transition"
+                        >
+                          <div className="flex items-center gap-3">
+                            {isExpanded ? (
+                              <ChevronUp className="w-4 h-4 text-gray-400" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-gray-400" />
+                            )}
+                            <div className="text-left">
+                              <p className="font-semibold text-gray-900 dark:text-white text-sm">
+                                Order #{order.id.slice(-8)}
+                              </p>
+                              <p className="text-xs text-gray-500 dark:text-gray-400">
+                                {new Date(order.created_at).toLocaleDateString()} - ${order.total}
+                                {order.items && order.items.length > 0 && (
+                                  <span> - {order.items.length} item{order.items.length !== 1 ? 's' : ''}</span>
+                                )}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {linkedServices.length > 0 && (
+                              <span className="text-xs text-gray-500 dark:text-gray-400">
+                                {linkedServices.length} service{linkedServices.length !== 1 ? 's' : ''}
+                              </span>
+                            )}
+                            <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
+                              order.status === 'paid' ? 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200' :
+                              order.status === 'pending' ? 'bg-yellow-100 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-200' :
+                              'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200'
+                            }`}>
+                              {order.status}
+                            </span>
+                          </div>
+                        </button>
+
+                        {/* Expanded: linked services */}
+                        {isExpanded && (
+                          <div className="border-t border-gray-200 dark:border-gray-600 px-4 py-3 space-y-2 bg-gray-50/50 dark:bg-gray-800/50">
+                            {linkedServices.length > 0 ? (
+                              linkedServices.map(service => renderServiceCard(service))
+                            ) : (
+                              <p className="text-sm text-gray-500 dark:text-gray-400 italic ml-4 py-2">
+                                {order.status === 'pending' ? 'Provisioning pending...' : 'No service linked'}
+                              </p>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                        order.status === 'paid' ? 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200' :
-                        order.status === 'pending' ? 'bg-yellow-100 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-200' :
-                        'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200'
-                      }`}>
-                        {order.status}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="text-gray-500 dark:text-gray-400 text-sm">No orders</p>
+              )}
+
+              {/* Standalone Services (orphans - no linked order) */}
+              {orderServicesMap.orphanServices.length > 0 && (
+                <div className="mt-6">
+                  <h4 className="text-md font-semibold flex items-center gap-2 text-gray-900 dark:text-white mb-3">
+                    <ServiceIcon className="w-4 h-4" />
+                    Standalone Services ({orderServicesMap.orphanServices.length})
+                  </h4>
+                  <div className="space-y-2">
+                    {orderServicesMap.orphanServices.map(service => renderServiceCard(service))}
+                  </div>
+                </div>
               )}
             </div>
           </div>
