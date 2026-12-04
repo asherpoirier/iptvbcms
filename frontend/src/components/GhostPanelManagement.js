@@ -126,6 +126,7 @@ export default function GhostPanelManagement({ settings }) {
           <div className="grid grid-cols-2 gap-2 text-sm text-gray-600 dark:text-gray-400">
             <div>API Key: <span className="font-mono text-gray-900 dark:text-white">{panel.api_key ? panel.api_key.slice(0, 8) + '…' : 'Not set'}</span></div>
             <div>Streaming URL: <span className="font-medium text-gray-900 dark:text-white">{panel.streaming_url || 'Auto (from panel)'}</span></div>
+            <div>GhostAPK Login Pin: <span className={`font-medium ${panel.ghostapk_enabled ? 'text-green-600 dark:text-green-400' : 'text-gray-400'}`}>{panel.ghostapk_enabled ? '✅ Enabled' : 'Disabled'}</span></div>
           </div>
           {info[index] && (
             <div className="mt-3 pt-3 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-600 dark:text-gray-400 flex flex-wrap gap-x-4 gap-y-1" data-testid={`ghostpanel-info-${index}`}>
@@ -157,6 +158,7 @@ function GhostPanelModal({ panel, onSave, onClose }) {
   const [form, setForm] = useState({
     name: panel?.name || '', url: panel?.url || '', api_key: panel?.api_key || '',
     streaming_url: panel?.streaming_url || '', ssl_verify: panel?.ssl_verify !== false,
+    ghostapk_enabled: panel?.ghostapk_enabled || false,
   });
   const inputCls = 'w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white';
 
@@ -195,6 +197,10 @@ function GhostPanelModal({ panel, onSave, onClose }) {
           </div>
           <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
             <input type="checkbox" checked={form.ssl_verify} onChange={(e) => setForm({ ...form, ssl_verify: e.target.checked })} data-testid="ghostpanel-ssl-checkbox" /> Verify TLS certificate (recommended)
+          </label>
+          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input type="checkbox" checked={form.ghostapk_enabled} onChange={(e) => setForm({ ...form, ghostapk_enabled: e.target.checked })} data-testid="ghostpanel-ghostapk-checkbox" /> Enable GhostAPK login pin
+            <span className="text-xs text-gray-400">(auto-generates a GhostAPK login code for each user)</span>
           </label>
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={onClose} className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700">Cancel</button>

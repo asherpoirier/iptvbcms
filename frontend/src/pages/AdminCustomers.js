@@ -519,7 +519,7 @@ function CustomerDetailsModal({ customer, onClose }) {
               Expires: {new Date(service.expiry_date).toLocaleDateString()}
             </p>
           )}
-          {service.panel_type === 'xtream' && service.account_type !== 'reseller' && (
+          {(service.panel_type === 'xtream' || service.panel_type === 'ghostpanel') && service.account_type !== 'reseller' && (
             <p className="text-xs text-gray-600 dark:text-gray-300 flex items-center gap-2" data-testid={`admin-ghostapk-row-${service.id}`}>
               GhostAPK Pin:{' '}
               {service.ghostapk_code ? (
@@ -611,12 +611,12 @@ function CustomerDetailsModal({ customer, onClose }) {
               </div>
             </div>
 
-            {/* Orders & Services - Combined Section */}
+            {/* Active Services Section */}
             <div>
               <div className="flex justify-between items-center mb-4">
                 <h3 className="text-lg font-semibold flex items-center gap-2 text-gray-900 dark:text-white">
-                  <ShoppingBag className="w-5 h-5" />
-                  Orders & Services ({data?.orders?.length || 0} orders, {data?.services?.length || 0} services)
+                  <ServiceIcon className="w-5 h-5" />
+                  Services ({data?.services?.length || 0})
                 </h3>
                 <button
                   onClick={() => setShowManualServiceModal(true)}
@@ -626,17 +626,30 @@ function CustomerDetailsModal({ customer, onClose }) {
                   Add Service
                 </button>
               </div>
+              {data?.services?.length > 0 ? (
+                <div className="space-y-2">
+                  {data.services.map(service => renderServiceCard(service))}
+                </div>
+              ) : (
+                <p className="text-gray-500 dark:text-gray-400 text-sm">No active services</p>
+              )}
+            </div>
 
-              {/* Orders with linked services */}
+            {/* Order History Section */}
+            <div>
+              <div className="flex justify-between items-center mb-4">
+                <h3 className="text-lg font-semibold flex items-center gap-2 text-gray-900 dark:text-white">
+                  <ShoppingBag className="w-5 h-5" />
+                  Order History ({data?.orders?.length || 0})
+                </h3>
+              </div>
               {data?.orders?.length > 0 ? (
-                <div className="space-y-3">
+                <div className="space-y-2">
                   {data.orders.map((order) => {
-                    const linkedServices = orderServicesMap.orderMap[order.id] || [];
-                    const isExpanded = expandedOrders[order.id] !== false; // default expanded
-
+                    const isExpanded = expandedOrders[order.id] !== false;
+                    const isRenewal = order.items?.some(i => i.is_renewal || i.is_extend) || (order.order_type === 'renewal');
                     return (
                       <div key={order.id} className="bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg overflow-hidden">
-                        {/* Order Header */}
                         <button
                           onClick={() => toggleOrder(order.id)}
                           className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-600 transition"
@@ -650,41 +663,45 @@ function CustomerDetailsModal({ customer, onClose }) {
                             <div className="text-left">
                               <p className="font-semibold text-gray-900 dark:text-white text-sm">
                                 Order #{order.id.slice(-8)}
+                                {isRenewal && <span className="ml-2 text-xs text-blue-600 dark:text-blue-400 font-normal">(Renewal)</span>}
                               </p>
                               <p className="text-xs text-gray-500 dark:text-gray-400">
-                                {new Date(order.created_at).toLocaleDateString()} - ${order.total}
-                                {order.items && order.items.length > 0 && (
-                                  <span> - {order.items.length} item{order.items.length !== 1 ? 's' : ''}</span>
+                                {new Date(order.created_at).toLocaleDateString()} — ${order.total}
+                                {order.items?.length > 0 && (
+                                  <span> — {order.items.map(i => i.product_name).join(', ')}</span>
                                 )}
                               </p>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            {linkedServices.length > 0 && (
-                              <span className="text-xs text-gray-500 dark:text-gray-400">
-                                {linkedServices.length} service{linkedServices.length !== 1 ? 's' : ''}
-                              </span>
-                            )}
-                            <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
-                              order.status === 'paid' ? 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200' :
-                              order.status === 'pending' ? 'bg-yellow-100 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-200' :
-                              'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200'
-                            }`}>
-                              {order.status}
-                            </span>
-                          </div>
+                          <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
+                            order.status === 'paid' ? 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200' :
+                            order.status === 'pending' ? 'bg-yellow-100 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-200' :
+                            order.status === 'cancelled' ? 'bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200' :
+                            'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200'
+                          }`}>
+                            {order.status}
+                          </span>
                         </button>
-
-                        {/* Expanded: linked services */}
-                        {isExpanded && (
-                          <div className="border-t border-gray-200 dark:border-gray-600 px-4 py-3 space-y-2 bg-gray-50/50 dark:bg-gray-800/50">
-                            {linkedServices.length > 0 ? (
-                              linkedServices.map(service => renderServiceCard(service))
-                            ) : (
-                              <p className="text-sm text-gray-500 dark:text-gray-400 italic ml-4 py-2">
-                                {order.status === 'pending' ? 'Provisioning pending...' : 'No service linked'}
-                              </p>
-                            )}
+                        {isExpanded && order.items?.length > 0 && (
+                          <div className="border-t border-gray-200 dark:border-gray-600 px-4 py-3 bg-gray-50/50 dark:bg-gray-800/50">
+                            <table className="w-full text-xs">
+                              <thead>
+                                <tr className="text-gray-500 dark:text-gray-400">
+                                  <th className="text-left pb-1">Product</th>
+                                  <th className="text-right pb-1">Term</th>
+                                  <th className="text-right pb-1">Price</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {order.items.map((item, idx) => (
+                                  <tr key={idx} className="text-gray-700 dark:text-gray-300">
+                                    <td className="py-0.5">{item.product_name}</td>
+                                    <td className="text-right py-0.5">{item.term_months ? `${item.term_months} mo` : '—'}</td>
+                                    <td className="text-right py-0.5">${item.price?.toFixed(2) || '0.00'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
                           </div>
                         )}
                       </div>
@@ -693,19 +710,6 @@ function CustomerDetailsModal({ customer, onClose }) {
                 </div>
               ) : (
                 <p className="text-gray-500 dark:text-gray-400 text-sm">No orders</p>
-              )}
-
-              {/* Standalone Services (orphans - no linked order) */}
-              {orderServicesMap.orphanServices.length > 0 && (
-                <div className="mt-6">
-                  <h4 className="text-md font-semibold flex items-center gap-2 text-gray-900 dark:text-white mb-3">
-                    <ServiceIcon className="w-4 h-4" />
-                    Standalone Services ({orderServicesMap.orphanServices.length})
-                  </h4>
-                  <div className="space-y-2">
-                    {orderServicesMap.orphanServices.map(service => renderServiceCard(service))}
-                  </div>
-                </div>
               )}
             </div>
           </div>

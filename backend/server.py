@@ -7939,21 +7939,25 @@ async def provision_ghostpanel_service(order_id: str, order: dict, user: dict, i
             "status": "active",
             "created_at": datetime.utcnow(),
         }
-        # Generate GhostAPK login code for the new user
+        # Generate GhostAPK login code for the new user (only if enabled in panel settings)
         ghostapk_code = None
-        try:
-            apk_result = await svc.ghostapk_create_user(username=api_user)
-            ghostapk_code = apk_result.get("login_code")
-            if ghostapk_code:
-                service_doc["ghostapk_code"] = ghostapk_code  # field name matches frontend display
-                service_doc["ghostapk_login_code"] = ghostapk_code
-                service_doc["ghostapk_user_id"] = apk_result.get("ghostapk_user_id", "")
-                logger.info(f"Ghost Panel GhostAPK code generated for {api_user}: {ghostapk_code}")
-            else:
-                logger.warning(f"Ghost Panel GhostAPK: no login_code returned for {api_user}")
-        except Exception as apk_err:
-            # GhostAPK might not be connected — log but don't fail provisioning
-            logger.warning(f"Ghost Panel GhostAPK code generation failed for {api_user}: {apk_err}")
+        ghostapk_enabled = panel.get("ghostapk_enabled", False)
+        if not ghostapk_enabled:
+            logger.info(f"Ghost Panel GhostAPK disabled for panel '{panel_name}' — skipping code generation for {api_user}")
+        if ghostapk_enabled:
+            try:
+                apk_result = await svc.ghostapk_create_user(username=api_user)
+                ghostapk_code = apk_result.get("login_code")
+                if ghostapk_code:
+                    service_doc["ghostapk_code"] = ghostapk_code  # field name matches frontend display
+                    service_doc["ghostapk_login_code"] = ghostapk_code
+                    service_doc["ghostapk_user_id"] = apk_result.get("ghostapk_user_id", "")
+                    logger.info(f"Ghost Panel GhostAPK code generated for {api_user}: {ghostapk_code}")
+                else:
+                    logger.warning(f"Ghost Panel GhostAPK: no login_code returned for {api_user}")
+            except Exception as apk_err:
+                # GhostAPK might not be connected — log but don't fail provisioning
+                logger.warning(f"Ghost Panel GhostAPK code generation failed for {api_user}: {apk_err}")
 
         await services_collection.insert_one(service_doc)
         logger.info(f"Ghost Panel subscriber provisioned: {api_user} (user_id {result.get('user_id')}){' with GhostAPK code' if ghostapk_code else ''}")
@@ -15163,13 +15167,14 @@ async def create_imported_user(data: CreateImportedUserRequest, current_user: di
         max_conn = result.get("max_connections", 1)
         streaming_url = svc.streaming_url or svc.origin
 
-        # Try to get GhostAPK login code
+        # Try to get GhostAPK login code (only if enabled in panel settings)
         ghostapk_code = ""
-        try:
-            apk_result = await svc.ghostapk_create_user(username=api_user)
-            ghostapk_code = apk_result.get("login_code", "")
-        except Exception:
-            pass
+        if panel.get("ghostapk_enabled", False):
+            try:
+                apk_result = await svc.ghostapk_create_user(username=api_user)
+                ghostapk_code = apk_result.get("login_code", "")
+            except Exception:
+                pass
 
         user_doc = {
             "panel_index": panel_index, "panel_type": "ghostpanel", "panel_name": panel_name,
